@@ -97,7 +97,10 @@
     $$('.topbar nav a').forEach(function (a) { a.classList.remove('active'); });
     const parts = h.split('/').filter(Boolean);
     window.scrollTo(0, 0);
-    if (!parts.length) { nav('home'); return renderHome(); }
+    if (!parts.length) { document.body.classList.add('on-landing'); document.body.classList.remove('menu-open'); return renderHome(); }
+    document.body.classList.toggle('on-landing', !parts.length);
+    document.body.classList.remove('menu-open');
+    if (parts[0] === 'projects') { nav('projects'); return renderProjects(); }
     if (parts[0] === 'method') { nav('method'); return renderMethod(); }
     if (parts[0] === 'pricing') { nav('pricing'); return renderPricing(); }
     if (parts[0] === 'new') { nav('new'); return renderWizard(); }
@@ -107,38 +110,99 @@
   }
   function nav(k) { const a = $('[data-nav="' + k + '"]'); if (a) a.classList.add('active'); }
   window.addEventListener('hashchange', route);
+  (function () {
+    const b = document.getElementById('menuBtn'); if (!b) return;
+    b.addEventListener('click', function () { const o = document.body.classList.toggle('menu-open'); b.setAttribute('aria-expanded', o ? 'true' : 'false'); });
+  })();
 
-  // ================================================================= HOME
+  // ================================================================= HOME (landing)
+  let stopVisuals = [];
   function renderHome() {
     const projects = loadProjects();
     view.innerHTML = `
-    <section class="hero">
-      <div class="hero-inner">
-        <div>
-          <span class="eyebrow">Structural monitoring with any camera</span>
-          <h1>Know if your building is moving, to a hundredth of a pixel.</h1>
-          <p class="lead">Point a phone, webcam or security camera at a building. Sway uses rooflines and corners as a precision tiltmeter. It needs no targets on the structure, no surveyor and no special hardware, and it cancels the camera's own shake.</p>
-          <div class="row" style="margin-top:26px">
-            <a class="btn btn-teal" href="#/new">Start monitoring</a>
-            <a class="btn" href="#/demo">Run the live demo</a>
-          </div>
-          <div class="stat-strip">
-            <div><b>±0.01 px</b><span>typical precision per photo</span></div>
-            <div><b>19×</b><span>more accurate than template tracking<br>under camera drift (benchmark)</span></div>
-            <div><b>0 sensors</b><span>installed on the structure</span></div>
-          </div>
+    <div class="lp">
+      <section class="lp-hero">
+        <canvas class="lp-bg" id="heroCv" aria-hidden="true"></canvas>
+        <div class="lp-hero-text">
+          <p class="lp-kicker">Sway</p>
+          <h1>See buildings move.</h1>
+          <p class="lp-sub">Sub-millimetre deformation monitoring<br class="br-wide"> from any camera you already own.</p>
+          <div class="lp-cta"><a class="pill" href="#/demo">Try the live demo</a><a class="lnk" href="#/new">Start a project <span>›</span></a></div>
         </div>
-        <div class="hero-visual">${heroSvg()}</div>
-      </div>
-    </section>
-    <div class="wrap">
-      <div class="grid g3" style="margin-bottom:36px">
-        <div class="card feature"><div class="icon">◎</div><h3>Edges, not targets</h3><p class="muted small">Every straight edge holds thousands of pixels of evidence. Sway fuses all of them into one estimate, reaching precision that single-point tracking can't.</p></div>
-        <div class="card feature"><div class="icon">⟲</div><h3>Camera drift cancelled</h3><p class="muted small">Wind, thermal sag and mount creep move cheap cameras. Sway estimates the camera's pan, tilt, roll and zoom together with the building's motion, then removes them.</p></div>
-        <div class="card feature"><div class="icon">±</div><h3>Knows its own accuracy</h3><p class="muted small">Before you install, Sway predicts the precision your view will give. Every measurement then carries an honest error bar, so alerts mean something.</p></div>
-      </div>
-      <div class="row" style="margin-bottom:14px"><h2 style="margin:0">Your projects</h2><span class="spacer"></span><a class="btn btn-primary btn-sm" href="#/new">+ New project</a></div>
-      <div id="plist" class="grid">${projects.length ? '' : `<div class="empty"><p><b>No projects yet.</b></p><p class="small">Create a project from a series of photos taken by one fixed camera, or run the demo to see a full analysis with known ground truth.</p><div class="row" style="justify-content:center"><a class="btn btn-primary" href="#/new">Create a project</a><a class="btn" href="#/demo">Run the demo</a></div></div>`}</div>
+        <div class="lp-readout" aria-hidden="true"><span>Top displacement</span><b id="heroVal">+0.0 mm</b><i>± 0.2 mm · camera shake removed</i></div>
+      </section>
+
+      <section class="lp-sec lp-dark">
+        <div class="lp-head"><h2>A hundredth of a pixel.</h2><p>Every straight edge holds thousands of pixels of evidence. Sway reads them all and finds the edge between pixels, not just at them.</p></div>
+        <div class="lp-figure"><canvas id="pixCv" aria-label="Magnified edge: the fitted edge line moves within a single pixel"></canvas><div class="lp-tag">Edge position <b id="pixVal">0.00 px</b></div></div>
+      </section>
+
+      <section class="lp-sec lp-light">
+        <div class="lp-head"><h2>Your camera shakes.<br>The reading doesn't.</h2><p>Wind and heat move cheap mounts. Sway measures the camera's own motion from buildings that stand still, and removes it.</p></div>
+        <div class="lp-figure lp-figure-light"><canvas id="shakeCv" aria-label="Shaking camera view with stable measurement"></canvas>
+          <div class="lp-meters"><div><span>Camera moved</span><b id="camVal">0.0 px</b></div><div><span>Building moved</span><b class="ok">0.00 mm</b></div></div></div>
+      </section>
+
+      <section class="lp-sec lp-grey">
+        <div class="lp-head"><h2>Thermal sway, separated<br>from real movement.</h2><p>Buildings breathe with the sun every day. Sway models that cycle, so a genuine shift stands out, with an honest error bar.</p></div>
+        <div class="lp-chart">${seriesSvg()}</div>
+      </section>
+
+      <section class="lp-sec lp-light">
+        <div class="lp-head"><h2>19× more accurate.</h2><p>Against template tracking under camera drift, on scenes with exactly known truth.</p></div>
+        <div class="lp-bars">
+          ${[['Template tracking (NCC)', 0.3065], ['Image correlation (DIC)', 0.2988], ['Sway', 0.0155]].map(function (b) {
+            return `<div class="bar-row${b[0] === 'Sway' ? ' me' : ''}"><span>${b[0]}</span><div class="bar"><i style="width:${Math.max(1.5, 100 * b[1] / 0.3065).toFixed(1)}%"></i></div><b>${b[1].toFixed(3)} px</b></div>`; }).join('')}
+          <p class="lp-note">Error per photo in the synthetic benchmark. Field validation is under way. <a href="#/method">How it works ›</a></p>
+        </div>
+      </section>
+
+      <section class="lp-sec lp-white">
+        <div class="lp-head"><h2>Three steps. No sensors.</h2></div>
+        <div class="lp-steps">
+          <div><span class="num">1</span><h3>Photograph</h3><p>A fixed phone, webcam or security camera. Hourly photos are enough.</p></div>
+          <div><span class="num">2</span><h3>Mark edges</h3><p>Trace the roofline and a building that stands still. Sway snaps to them.</p></div>
+          <div><span class="num">3</span><h3>Read the report</h3><p>Movement, tilt, trend and alerts. Processed privately in your browser.</p></div>
+        </div>
+        <div class="lp-cta center"><a class="pill" href="#/new">Start a project</a>${projects.length ? `<a class="lnk" href="#/projects">Your projects (${projects.length}) <span>›</span></a>` : `<a class="lnk" href="#/demo">See the demo <span>›</span></a>`}</div>
+      </section>
+      <footer class="lp-foot"><span>Sway · camera-based structural monitoring</span><span><a href="#/method">Method</a><a href="#/pricing">Pricing</a><a href="https://github.com/Issimonmutunga/sway">GitHub</a></span></footer>
+    </div>`;
+    const V = window.SwayVisuals;
+    stopVisuals.forEach(function (f) { f(); });
+    stopVisuals = [
+      V.hero($('#heroCv'), function (mm) { const el = $('#heroVal'); if (el) el.textContent = (mm >= 0 ? '+' : '−') + Math.abs(mm).toFixed(1) + ' mm'; },
+        function () { const t = $('.lp-hero-text'), h = $('.lp-hero'); return t && h ? t.getBoundingClientRect().bottom - h.getBoundingClientRect().top : 0; }),
+      V.pixel($('#pixCv'), function (p) { const el = $('#pixVal'); if (el) el.textContent = p.toFixed(2) + ' px'; }),
+      V.shake($('#shakeCv'), function (px) { const el = $('#camVal'); if (el) el.textContent = px.toFixed(1) + ' px'; })
+    ];
+  }
+  function seriesSvg() {
+    const W = 900, H = 300, n = 240, pts = [], band = [];
+    for (let i = 0; i < n; i++) {
+      const d = i / 40, y = 1.2 * Math.sin(2 * Math.PI * (d - 0.375)) + 0.15 * d + (d > 3.6 ? 2.4 : 0) + 0.25 * Math.sin(i * 12.9898) * Math.cos(i * 4.1);
+      pts.push([30 + (W - 60) * i / (n - 1), y]);
+    }
+    const yMin = -2, yMax = 5, Y = function (v) { return H - 30 - (v - yMin) / (yMax - yMin) * (H - 60); };
+    const line = pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + Y(p[1]).toFixed(1); }).join(' ');
+    const up = pts.map(function (p) { return p[0].toFixed(1) + ',' + Y(p[1] + 0.45).toFixed(1); }), dn = pts.slice().reverse().map(function (p) { return p[0].toFixed(1) + ',' + Y(p[1] - 0.45).toFixed(1); });
+    const sx = 30 + (W - 60) * (3.6 * 40) / (n - 1);
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Displacement over six days: a daily thermal cycle, then a sudden shift on day four">
+      <polygon points="${up.concat(dn).join(' ')}" fill="rgba(0,113,227,.12)"/>
+      <path d="${line}" fill="none" stroke="#0071e3" stroke-width="2.2" stroke-linejoin="round"/>
+      <line x1="${sx}" y1="24" x2="${sx}" y2="${H - 24}" stroke="#ff7a45" stroke-width="1.5" stroke-dasharray="4 5"/>
+      <text x="${sx + 10}" y="40" class="lab-o">Real shift detected</text>
+      <text x="40" y="40" class="lab">Daily thermal cycle</text>
+      ${[0, 1, 2, 3, 4, 5].map(function (d) { return `<text x="${30 + (W - 60) * d * 40 / (n - 1)}" y="${H - 6}" class="ax">Day ${d + 1}</text>`; }).join('')}
+    </svg>`;
+  }
+
+  // ================================================================= PROJECTS
+  function renderProjects() {
+    const projects = loadProjects();
+    view.innerHTML = `<div class="wrap">
+      <div class="row" style="margin-bottom:18px"><h1 style="margin:0">Projects</h1><span class="spacer"></span><a class="pill pill-sm" href="#/new">New project</a></div>
+      <div id="plist" class="grid">${projects.length ? '' : `<div class="empty"><p><b>No projects yet.</b></p><p class="small">Create a project from a series of photos taken by one fixed camera, or run the demo to see a full analysis with known ground truth.</p><div class="row" style="justify-content:center"><a class="pill" href="#/new">Create a project</a><a class="lnk" href="#/demo">Run the demo <span>›</span></a></div></div>`}</div>
     </div>`;
     const list = $('#plist');
     projects.forEach(function (p) {
@@ -146,30 +210,12 @@
       const d = document.createElement('div');
       d.className = 'project';
       d.innerHTML = `<img src="${p.thumb || ''}" alt="">
-        <div><div class="row" style="gap:8px"><b>${esc(p.name)}</b>${p.demo ? '<span class="chip info">demo</span>' : ''}</div>
+        <div class="pinfo"><div class="row" style="gap:8px"><b>${esc(p.name)}</b>${p.demo ? '<span class="chip info">demo</span>' : ''}</div>
         <div class="muted small">${p.frames.length} photos · ${p.frames.length ? dateStr(p.frames[0].t) + ' → ' + dateStr(p.frames[p.frames.length - 1].t) : ''}</div></div>
         <span class="chip ${st.cls}"><span class="dot"></span>${st.short}</span>`;
       d.onclick = function () { location.hash = '#/p/' + p.id; };
       list.appendChild(d);
     });
-  }
-  function heroSvg() {
-    return `<svg viewBox="0 0 420 300" width="100%" aria-label="Illustration: building edges tracked by Sway">
-      <defs><linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b5876"/><stop offset="1" stop-color="#4e8a9e"/></linearGradient></defs>
-      <rect width="420" height="300" rx="10" fill="url(#sk)"/>
-      <rect x="20" y="170" width="90" height="110" fill="#5d7488"/>
-      <rect x="320" y="190" width="80" height="90" fill="#6d8496"/>
-      <g transform="rotate(1.2 210 280)"><rect x="150" y="50" width="110" height="230" fill="#22384c"/>
-      ${Array.from({ length: 9 }, function (_, j) { return Array.from({ length: 4 }, function (_, i) { return `<rect x="${162 + i * 25}" y="${66 + j * 23}" width="12" height="12" fill="${(i + j) % 4 ? '#3f5a72' : '#9cc3d5'}"/>`; }).join(''); }).join('')}
-      <line x1="150" y1="50" x2="260" y2="50" stroke="#ff7a4d" stroke-width="3"/><line x1="150" y1="52" x2="150" y2="130" stroke="#ff7a4d" stroke-width="3"/><line x1="260" y1="52" x2="260" y2="130" stroke="#ff7a4d" stroke-width="3"/></g>
-      <rect x="150" y="50" width="110" height="230" fill="none" stroke="#fff" stroke-dasharray="4 4" opacity=".5"/>
-      <line x1="20" y1="170" x2="110" y2="170" stroke="#5eb0ff" stroke-width="3"/><line x1="110" y1="172" x2="110" y2="270" stroke="#5eb0ff" stroke-width="3"/>
-      <line x1="320" y1="190" x2="400" y2="190" stroke="#5eb0ff" stroke-width="3"/><line x1="320" y1="192" x2="320" y2="270" stroke="#5eb0ff" stroke-width="3"/>
-      <rect x="0" y="280" width="420" height="20" fill="#3b4e5e"/>
-      <g font-family="sans-serif" font-size="11" fill="#fff"><rect x="268" y="40" width="138" height="44" rx="6" fill="rgba(0,0,0,.45)"/>
-      <text x="276" y="57">Top displacement</text><text x="276" y="75" font-size="15" font-weight="700" fill="#7fe3d8">+4.82 ± 0.21 mm</text></g>
-      <g font-family="sans-serif" font-size="10" fill="#cfe6ff"><text x="22" y="162">reference (stable)</text><text x="160" y="42" fill="#ffc2ab">target edges</text></g>
-    </svg>`;
   }
 
   // ================================================================= WIZARD
@@ -185,9 +231,9 @@
     view.innerHTML = `<div class="wrap">
       <div class="row" style="margin-bottom:16px"><h2 style="margin:0">${W.demo ? 'Demo project' : 'New monitoring project'}</h2>${W.demo ? '<span class="chip info">synthetic scene with known ground truth</span>' : ''}<span class="spacer"></span>
       <button class="btn btn-ghost btn-sm" id="wzCancel">Cancel</button></div>
-      <div class="stepper">${steps.map(function (s, i) { const n = i + 1; return `<div class="step ${n === W.step ? 'active' : n < W.step ? 'done' : ''}" data-step="${n}"><span class="n">${n < W.step ? '✓' : n}</span>${s}</div>`; }).join('')}</div>
+      <div class="stepper">${steps.map(function (s, i) { const n = i + 1; return `<div class="step ${n === W.step ? 'active' : n < W.step ? 'done' : ''}" data-step="${n}"><span class="n">${n < W.step ? '✓' : n}</span><span class="lbl">${s}</span></div>`; }).join('')}</div>
       <div id="wzBody"></div></div>`;
-    $('#wzCancel').onclick = function () { W = null; location.hash = '#/'; };
+    $('#wzCancel').onclick = function () { W = null; location.hash = '#/projects'; };
     $$('.step.done').forEach(function (s) { s.onclick = function () { W.step = +s.dataset.step; renderWizard(); }; });
     ({ 1: stepPhotos, 2: stepEdges, 3: stepScale, 4: stepAnalyze })[W.step]($('#wzBody'));
   }
@@ -354,16 +400,16 @@
       });
       return best;
     }
-    cv.addEventListener('mousedown', function (e) {
+    cv.addEventListener('pointerdown', function (e) {
       const p = toImg(e);
       if (e.button === 1 || e.button === 2 || tool === 'pan' || spaceDown) { panning = { x: p.sx, y: p.sy, ox: V.ox, oy: V.oy }; wrap.style.cursor = 'grabbing'; e.preventDefault(); return; }
       if (tool === 'target' || tool === 'reference' || tool === 'scale') drag = { a: { x: p.x, y: p.y }, b: { x: p.x, y: p.y } };
       else if (tool === 'base') { W.basePt = { x: p.x, y: p.y }; opts.onChange(); draw(); }
       else if (tool === 'select') { selected = nearestEdge(p); draw(); opts.onSelect && opts.onSelect(selected); }
     });
-    window.addEventListener('mousemove', onMove);
+    window.addEventListener('pointermove', onMove);
     function onMove(e) {
-      if (!document.body.contains(cv)) { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); return; }
+      if (!document.body.contains(cv)) { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); return; }
       const p = toImg(e);
       if (panning) { V.ox = panning.ox + (p.sx - panning.x); V.oy = panning.oy + (p.sy - panning.y); draw(); return; }
       const r = cv.getBoundingClientRect();
@@ -377,7 +423,7 @@
       }
       draw();
     }
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointerup', onUp);
     function onUp() {
       if (panning) { panning = null; wrap.style.cursor = ''; return; }
       if (!drag) return;
@@ -402,7 +448,7 @@
       V.ox = p.sx - p.x * ns; V.oy = p.sy - p.y * ns; V.s = ns; draw();
     }, { passive: false });
     cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-    cv.addEventListener('mouseleave', function () { hover = null; drawLoupe(); });
+    cv.addEventListener('pointerleave', function () { hover = null; drawLoupe(); });
     function onKey(e) {
       if (!document.body.contains(cv)) { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); return; }
       if (e.target.tagName === 'INPUT') return;
@@ -734,7 +780,7 @@
 
   function renderResults(id) {
     const p = getProject(id);
-    if (!p) { view.innerHTML = '<div class="wrap"><div class="empty">Project not found. <a href="#/">Back to projects</a></div></div>'; return; }
+    if (!p) { view.innerHTML = '<div class="wrap"><div class="empty">Project not found. <a href="#/projects">Back to projects</a></div></div>'; return; }
     const A = analyze(p), st = projectStatus(p, A), u = p.unit;
     const last = A.ok[A.ok.length - 1] || {};
     const tilt = A.H && last.Dx != null ? last.Dx / A.H : null;
@@ -746,7 +792,7 @@
     if (A.ok.length && A.ok[0].truthDx != null) truthRmse = Math.sqrt(A.ok.reduce(function (s, f) { return s + Math.pow(f.Dx - f.truthDx, 2); }, 0) / A.ok.length);
     const sess = sessions[id];
     view.innerHTML = `<div class="wrap">
-      <div class="row" style="margin-bottom:6px"><a href="#/" class="muted small no-print" style="text-decoration:none">← Projects</a></div>
+      <div class="row" style="margin-bottom:6px"><a href="#/projects" class="muted small no-print" style="text-decoration:none">← Projects</a></div>
       <div class="row" style="margin-bottom:16px">
         <div><h2 style="margin:0">${esc(p.name)}</h2><div class="muted small">${esc(p.note || '')} ${p.note ? '·' : ''} ${total} photos · ${A.ok.length ? dateStr(A.ok[0].t) + ' → ' + dateStr(last.t) : ''}</div></div>
         <span class="spacer"></span>
@@ -803,7 +849,7 @@
     };
     if ($('#injBtn')) $('#injBtn').onclick = function () { injectionTest(p, sess); };
     $('#print').onclick = function () { window.print(); };
-    $('#del').onclick = function () { if (confirm('Delete project "' + p.name + '"? This cannot be undone.')) { deleteProject(id); location.hash = '#/'; } };
+    $('#del').onclick = function () { if (confirm('Delete project "' + p.name + '"? This cannot be undone.')) { deleteProject(id); location.hash = '#/projects'; } };
     let tab = 'x';
     $$('#tabs button').forEach(function (b) { b.onclick = function () { $$('#tabs button').forEach(function (x) { x.classList.remove('active'); }); b.classList.add('active'); tab = b.dataset.tab; drawMain(); }; });
     function drawMain() {
