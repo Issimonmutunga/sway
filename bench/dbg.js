@@ -1,0 +1,12 @@
+const C = require('../js/sway-core.js'), S = require('../js/sway-synth.js');
+const sc = S.makeScenario({ k: 1, days: 1, perDay: 16, seed: 5, truth:{ratePxDay:0.5, diurnalPx:0.3, stepPx:0.5, stepDay:0.5} });
+const imgs = sc.frames.map(f => S.render(sc.scene, f.state));
+const edges = sc.scene.edges.map(e => Object.assign({}, e, C.snapEdge(imgs[0], e, 6)));
+const m = C.buildModel(imgs[0], edges);
+const res = C.processSequence(m, imgs);
+res.forEach((r,i)=>{ const f=sc.frames[i]; const tr = S.truthAt(sc.scene, f.dTilt, m.ctx, m.cty);
+ console.log(i, r.ok, r.reason||'', r.ok? (r.Dx-tr.dx).toFixed(4):'', 'cam true', f.state.cam.tx.toFixed(2), f.state.cam.ty.toFixed(2), 'est', r.ok? r.cam.tx.toFixed(2)+' '+r.cam.ty.toFixed(2):'', r.ok? 'inl '+r.inlierFrac.toFixed(2):''); });
+const I = C._internals; const prev = res[6].theta;
+const f7 = imgs[7]; const cnt = {};
+m.profiles.forEach(p => { const c = I.coarseShift(f7, p, m.half, C.predict(m, p, prev), 12); const k = p.edge; cnt[k] = cnt[k]||[0,0,[]]; cnt[k][1]++; if (c.score>0.6) { cnt[k][0]++; cnt[k][2].push((c.d - C.predict(m,p,[1.49,1.79,0,0,0,0,0])).toFixed(2)); } });
+for (const k in cnt) console.log(k, edges[k].group, cnt[k][0]+'/'+cnt[k][1], cnt[k][2].slice(0,8).join(' '));

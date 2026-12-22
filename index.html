@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sway — camera-based building deformation monitoring</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f2a44'/%3E%3Cpath d='M11 26V9h8v17' stroke='%23fff' stroke-width='2.4' fill='none'/%3E%3Cpath d='M15 6l4 3' stroke='%2300b3a4' stroke-width='2.4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="topbar no-print">
+    <a class="brand" href="#/">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0f2a44"/><path d="M11 26V9h8v17" stroke="#fff" stroke-width="2.4" fill="none"/><path d="M15 6l5 3" stroke="#00b3a4" stroke-width="2.4"/></svg>
+      <span>Sway</span>
+    </a>
+    <nav>
+      <a href="#/" data-nav="home">Projects</a>
+      <a href="#/method" data-nav="method">How it works</a>
+      <a href="#/pricing" data-nav="pricing">Pricing</a>
+      <a href="#/new" class="btn btn-primary btn-sm" data-nav="new">New project</a>
+    </nav>
+  </header>
+  <main id="view"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/sway-core.js"></script>
+  <script src="js/sway-synth.js"></script>
+  <script src="js/sway-inject.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
