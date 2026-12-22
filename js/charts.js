@@ -30,8 +30,18 @@
    */
   function lineChart(container, opts) {
     container.innerHTML = '';
-    const W = Math.max(320, container.clientWidth || 640), H = opts.height || 260;
-    const m = { l: 58, r: 16, t: 14, b: 30 };
+    const named = opts.series.filter(function (s) { return s.name; });
+    if (named.length) {
+      const lgd = document.createElement('div'); lgd.className = 'chart-legend-html';
+      lgd.innerHTML = named.map(function (s) {
+        const bg = s.dashed ? 'background:repeating-linear-gradient(90deg,' + s.color + ' 0 4px,transparent 4px 6px)' : 'background:' + s.color;
+        return '<span><i style="' + bg + '"></i>' + String(s.name).replace(/[&<>]/g, '') + '</span>';
+      }).join('');
+      container.appendChild(lgd);
+    }
+    const W = Math.max(240, container.clientWidth || 640), H = opts.height || 260;
+    const narrow = W < 480;
+    const m = { l: narrow ? 44 : 58, r: narrow ? 8 : 16, t: 14, b: 30 };
     const svg = el('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, class: 'chart-svg' }, container);
     const all = [];
     opts.series.forEach(function (s) {
@@ -58,7 +68,7 @@
       el('line', { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: Math.abs(v) < ys / 1e6 ? 'zero' : '' }, g);
       el('text', { x: m.l - 6, y: Y(v) + 4, 'text-anchor': 'end' }, g).textContent = fmtNum(v, ys);
     }
-    const span = t1 - t0, nT = Math.max(2, Math.floor((W - m.l - m.r) / 110));
+    const span = t1 - t0, nT = Math.max(2, Math.floor((W - m.l - m.r) / (narrow ? 96 : 110)));
     for (let i = 0; i <= nT; i++) {
       const t = t0 + span * i / nT;
       el('text', { x: X(t), y: H - 8, 'text-anchor': i === 0 ? 'start' : i === nT ? 'end' : 'middle' }, g).textContent = fmtTime(t, span);
@@ -71,7 +81,8 @@
     });
     (opts.markers || []).forEach(function (mk) {
       el('line', { x1: X(mk.t), x2: X(mk.t), y1: m.t, y2: H - m.b, stroke: mk.color || '#8e44ad', 'stroke-dasharray': '3 3', 'stroke-width': 1.4 }, svg);
-      el('text', { x: X(mk.t) + 4, y: m.t + 12, fill: mk.color || '#8e44ad', class: 'chart-label' }, svg).textContent = mk.label;
+      const right = X(mk.t) + 4 + String(mk.label).length * 6.2 > W - m.r;
+      el('text', { x: right ? X(mk.t) - 4 : X(mk.t) + 4, y: m.t + 12, 'text-anchor': right ? 'end' : 'start', fill: mk.color || '#8e44ad', class: 'chart-label' }, svg).textContent = mk.label;
     });
     opts.series.forEach(function (s) {
       const pts = s.points.filter(function (p) { return isFinite(p.y); });
@@ -86,20 +97,12 @@
       if (s.dots) pts.forEach(function (p) { el('circle', { cx: X(p.t), cy: Y(p.y), r: 2.2, fill: s.color }, svg); });
     });
     // legend
-    const lg = el('g', { class: 'chart-legend' }, svg);
-    let lx = m.l + 6;
-    opts.series.forEach(function (s) {
-      if (!s.name) return;
-      el('rect', { x: lx, y: m.t + 2, width: 12, height: 3, fill: s.color }, lg);
-      const tx = el('text', { x: lx + 16, y: m.t + 7 }, lg); tx.textContent = s.name;
-      lx += 26 + s.name.length * 6.4;
-    });
     // hover
     const cross = el('line', { y1: m.t, y2: H - m.b, class: 'chart-cross', visibility: 'hidden' }, svg);
     const tip = document.createElement('div'); tip.className = 'chart-tip'; container.appendChild(tip);
     const hit = el('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' }, svg);
     const main = opts.series[0].points.filter(function (p) { return isFinite(p.y); });
-    hit.addEventListener('mousemove', function (ev) {
+    function onHover(ev) {
       const r = svg.getBoundingClientRect(), x = ev.clientX - r.left;
       const t = t0 + (x - m.l) / (W - m.l - m.r) * (t1 - t0);
       let best = null, bd = Infinity;
@@ -113,11 +116,14 @@
         if (q && isFinite(q.y)) html += '<br><span style="color:' + s.color + '">●</span> ' + (s.name || '') + ': ' + q.y.toFixed(opts.digits || 3) + (isFinite(q.s) && s.band ? ' ± ' + (2 * q.s).toFixed(opts.digits || 3) : '') + ' ' + (opts.unitShort || '');
       });
       tip.innerHTML = html; tip.style.display = 'block';
-      const left = Math.min(X(p.t) + 12, W - 200);
-      tip.style.left = left + 'px'; tip.style.top = (m.t + 8) + 'px';
+      const tw = tip.offsetWidth || 190;
+      const left = X(p.t) + 12 + tw > W ? Math.max(0, X(p.t) - 12 - tw) : X(p.t) + 12;
+      tip.style.left = left + 'px'; tip.style.top = (svg.offsetTop + m.t + 8) + 'px';
       if (opts.onHover) opts.onHover(best);
-    });
-    hit.addEventListener('mouseleave', function () { cross.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; });
+    }
+    hit.addEventListener('pointermove', onHover);
+    hit.addEventListener('pointerdown', onHover);
+    hit.addEventListener('pointerleave', function (ev) { if (ev.pointerType === 'mouse') { cross.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; } });
     if (opts.onClick) hit.addEventListener('click', function (ev) {
       const r = svg.getBoundingClientRect(), x = ev.clientX - r.left;
       const t = t0 + (x - m.l) / (W - m.l - m.r) * (t1 - t0);

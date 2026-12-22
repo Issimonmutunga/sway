@@ -6,6 +6,7 @@
   const $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   const view = $('#view');
   const COL = { target: '#e4572e', reference: '#2e7dd7', truth: '#8e44ad', trend: '#0f2a44', y: '#00a396' };
+  const COARSE = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
 
   // ---------------------------------------------------------------- utils
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -240,11 +241,11 @@
 
   // ---------------------------------------------------------- step 1
   function stepPhotos(body) {
-    body.innerHTML = `<div class="grid g2" style="grid-template-columns: 1.4fr 1fr">
+    body.innerHTML = `<div class="grid g-side">
       <div class="card">
         <h3>1. Add photos from one fixed camera</h3>
         <p class="muted small">Use photos of the same view taken over time: hourly, daily or weekly. Sway reads the time from the photo metadata (EXIF) or the file name. The <b>first photo is the baseline</b>; every later photo is compared with it.</p>
-        <div class="drop" id="drop"><div class="big">⇪</div><p><b>Drop photos here</b> or click to choose</p><p class="muted small">JPEG or PNG, all the same size. Everything is processed in your browser; nothing is uploaded.</p></div>
+        <div class="drop" id="drop"><div class="big">⇪</div><p class="fine-pointer"><b>Drop photos here</b> or click to choose</p><p class="coarse-pointer"><b>Tap to choose photos</b></p><p class="muted small">JPEG or PNG, all the same size. Everything is processed in your browser; nothing is uploaded.</p></div>
         <input type="file" id="fileIn" accept="image/*" multiple hidden>
         <div id="flist"></div>
       </div>
@@ -259,8 +260,8 @@
           <li>Shoot in even light. Overcast or early morning gives the least heat shimmer.</li>
           <li>For the best accuracy, take a quick <b>burst of 5–10 photos</b> each time. Sway averages them automatically.</li>
         </ul>
-        <div class="row" style="margin-top:16px"><span class="spacer"></span><button class="btn btn-primary" id="next1" ${W.sources.length >= 2 ? '' : 'disabled'}>Next: mark edges →</button></div>
-      </div></div>`;
+      </div>
+      <div class="row wz-nav"><span class="small muted" id="navStat1"></span><span class="spacer"></span><button class="btn btn-primary" id="next1" ${W.sources.length >= 2 ? '' : 'disabled'}>Next: mark edges →</button></div></div>`;
     const drop = $('#drop'), fin = $('#fileIn');
     drop.onclick = function () { fin.click(); };
     drop.ondragover = function (e) { e.preventDefault(); drop.classList.add('over'); };
@@ -290,6 +291,7 @@
     const el = $('#flist'); if (!el) return;
     const n = W.sources.length;
     const nb = $('#next1'); if (nb) nb.disabled = n < 2;
+    const ns = $('#navStat1'); if (ns) ns.textContent = n ? n + ' photo' + (n > 1 ? 's' : '') + (n < 2 ? ' · add at least 2' : '') : 'Add at least 2 photos';
     if (!n) { el.innerHTML = ''; return; }
     const span = W.sources[n - 1].t - W.sources[0].t;
     const srcs = {}; W.sources.forEach(function (s) { srcs[s.tsrc] = (srcs[s.tsrc] || 0) + 1; });
@@ -310,11 +312,23 @@
     const cv = document.createElement('canvas'); wrap.appendChild(cv);
     const loupe = document.createElement('div'); loupe.className = 'loupe'; const lc = document.createElement('canvas'); lc.width = lc.height = 150; loupe.appendChild(lc); wrap.appendChild(loupe);
     const hint = document.createElement('div'); hint.className = 'hint'; wrap.appendChild(hint);
+    const delBtn = document.createElement('button'); delBtn.className = 'ed-del'; delBtn.type = 'button'; delBtn.textContent = 'Delete edge'; wrap.appendChild(delBtn);
     const ctx = cv.getContext('2d');
     const img = W.base0;
     const V = { s: 1, ox: 0, oy: 0 };
     let tool = opts.tool, drag = null, hover = null, selected = -1, panning = null, spaceDown = false;
+    const touches = new Map(); let pinch = null, touchDrag = false;
+    function showDel() { delBtn.style.display = opts.deletable && selected >= 0 && selected < W.edges.length ? 'block' : 'none'; }
+    function deleteSelected() {
+      if (selected < 0 || selected >= W.edges.length) return;
+      W.edges.splice(selected, 1); selected = -1; opts.onChange(); opts.onSelect && opts.onSelect(-1); draw();
+    }
+    delBtn.addEventListener('click', function (e) { e.stopPropagation(); deleteSelected(); });
     function fit() {
+      if (window.innerWidth <= 760) { // phone: size the canvas to the photo instead of a fixed tall box
+        const w0 = wrap.getBoundingClientRect().width;
+        wrap.style.height = Math.round(Math.max(240, Math.min(window.innerHeight * 0.62, w0 * img.height / img.width + 28))) + 'px';
+      } else wrap.style.height = '';
       const r = wrap.getBoundingClientRect();
       cv.width = r.width * devicePixelRatio; cv.height = r.height * devicePixelRatio;
       V.s = Math.min(cv.width / img.width, cv.height / img.height) * 0.98;
@@ -370,6 +384,7 @@
         }
       }
       drawLoupe();
+      showDel();
     }
     function drawLoupe() {
       const drawing = tool === 'target' || tool === 'reference' || tool === 'base' || tool === 'scale';
@@ -385,13 +400,20 @@
       lx.beginPath(); lx.moveTo(75, 62); lx.lineTo(75, 88); lx.moveTo(62, 75); lx.lineTo(88, 75); lx.stroke();
       loupe.style.display = 'block';
       const r = wrap.getBoundingClientRect();
-      let left = hover.sx / devicePixelRatio + 24, top = hover.sy / devicePixelRatio - 170;
-      if (left + 150 > r.width) left = hover.sx / devicePixelRatio - 174;
-      if (top < 4) top = hover.sy / devicePixelRatio + 24;
+      const hx = hover.sx / devicePixelRatio, hy = hover.sy / devicePixelRatio;
+      let left, top;
+      if (touchDrag) { // centred well above the fingertip, so the finger never hides it
+        left = Math.max(4, Math.min(r.width - 154, hx - 75)); top = hy - 75 - 120;
+        if (top < 4) top = Math.min(r.height - 154, hy + 70);
+      } else {
+        left = hx + 24; top = hy - 170;
+        if (left + 150 > r.width) left = hx - 174;
+        if (top < 4) top = hy + 24;
+      }
       loupe.style.left = left + 'px'; loupe.style.top = top + 'px';
     }
-    function nearestEdge(p) {
-      let best = -1, bd = 12 / V.s;
+    function nearestEdge(p, coarse) {
+      let best = -1, bd = (coarse ? 26 : 10) * devicePixelRatio / V.s;
       W.edges.forEach(function (e, i) {
         const dx = e.x2 - e.x1, dy = e.y2 - e.y1, L2 = dx * dx + dy * dy;
         let t = ((p.x - e.x1) * dx + (p.y - e.y1) * dy) / L2; t = Math.max(0, Math.min(1, t));
@@ -400,21 +422,45 @@
       });
       return best;
     }
+    function pinchState() {
+      const ps = Array.from(touches.values()), r = cv.getBoundingClientRect(), d = devicePixelRatio;
+      return { d: Math.max(1, Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y)), mx: ((ps[0].x + ps[1].x) / 2 - r.left) * d, my: ((ps[0].y + ps[1].y) / 2 - r.top) * d };
+    }
     cv.addEventListener('pointerdown', function (e) {
+      const coarse = e.pointerType !== 'mouse';
+      if (coarse) {
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        if (touches.size >= 2) { // second finger: abandon the stroke and pinch-zoom instead
+          drag = null; panning = null; hover = null; touchDrag = false;
+          const q = pinchState(); pinch = { d: q.d, s: V.s, ix: (q.mx - V.ox) / V.s, iy: (q.my - V.oy) / V.s };
+          e.preventDefault(); draw(); return;
+        }
+        if (pinch) return;
+      }
       const p = toImg(e);
       if (e.button === 1 || e.button === 2 || tool === 'pan' || spaceDown) { panning = { x: p.sx, y: p.sy, ox: V.ox, oy: V.oy }; wrap.style.cursor = 'grabbing'; e.preventDefault(); return; }
-      if (tool === 'target' || tool === 'reference' || tool === 'scale') drag = { a: { x: p.x, y: p.y }, b: { x: p.x, y: p.y } };
+      if (tool === 'target' || tool === 'reference' || tool === 'scale') { drag = { a: { x: p.x, y: p.y }, b: { x: p.x, y: p.y }, coarse: coarse }; touchDrag = coarse; if (coarse) { hover = p; draw(); } }
       else if (tool === 'base') { W.basePt = { x: p.x, y: p.y }; opts.onChange(); draw(); }
-      else if (tool === 'select') { selected = nearestEdge(p); draw(); opts.onSelect && opts.onSelect(selected); }
+      else if (tool === 'select') { selected = nearestEdge(p, coarse); draw(); opts.onSelect && opts.onSelect(selected); }
     });
     window.addEventListener('pointermove', onMove);
     function onMove(e) {
-      if (!document.body.contains(cv)) { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); return; }
+      if (!document.body.contains(cv)) { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onCancel); return; }
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch) {
+        if (touches.size >= 2) {
+          const q = pinchState(), ns = Math.max(0.05, Math.min(40, pinch.s * q.d / pinch.d));
+          V.s = ns; V.ox = q.mx - pinch.ix * ns; V.oy = q.my - pinch.iy * ns; draw();
+        }
+        return;
+      }
+      if (e.pointerType !== 'mouse' && !touches.has(e.pointerId)) return; // finger moving elsewhere on the page
       const p = toImg(e);
       if (panning) { V.ox = panning.ox + (p.sx - panning.x); V.oy = panning.oy + (p.sy - panning.y); draw(); return; }
       const r = cv.getBoundingClientRect();
       const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      hover = inside ? p : null;
+      if (e.pointerType === 'mouse' || drag) hover = inside || drag ? p : null;
       if (drag) {
         drag.b = { x: p.x, y: p.y };
         if (e.shiftKey) { // constrain to horizontal / vertical
@@ -424,15 +470,28 @@
       draw();
     }
     window.addEventListener('pointerup', onUp);
-    function onUp() {
+    window.addEventListener('pointercancel', onCancel);
+    function endTouch(e) {
+      const had = touches.delete(e.pointerId);
+      if (had && !touches.size) { touchDrag = false; if (!drag) hover = null; }
+      if (pinch) { if (!touches.size) { pinch = null; hover = null; draw(); } return true; }
+      return false;
+    }
+    function onCancel(e) { endTouch(e); drag = null; panning = null; touchDrag = false; hover = null; draw(); }
+    function onUp(e) {
+      if (endTouch(e)) return;
       if (panning) { panning = null; wrap.style.cursor = ''; return; }
       if (!drag) return;
       const d = drag; drag = null;
+      if (d.coarse) { hover = null; touchDrag = false; }
       const L = Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y);
-      if (L < 10) { draw(); if (L > 0.5) toast('Drag along the full length of an edge (at least 10 px).'); return; }
+      const minL = d.coarse ? Math.max(10, 24 * devicePixelRatio / V.s) : 10;
+      if (L < minL) { draw(); if (L > 0.5) toast(d.coarse ? 'Drag your finger along the full length of an edge.' : 'Drag along the full length of an edge (at least 10 px).'); return; }
       if (tool === 'scale') { W.scale = { x1: d.a.x, y1: d.a.y, x2: d.b.x, y2: d.b.y }; opts.onChange(); draw(); return; }
       const raw = { x1: d.a.x, y1: d.a.y, x2: d.b.x, y2: d.b.y, group: tool };
-      const sn = Core.snapEdge(W.gray0, raw, Math.max(6, Math.round(6 / Math.min(V.s, 1))));
+      // search band across the stroke: a few screen points for a mouse, a fingertip's width for touch
+      const tolPx = (d.coarse ? 14 : 5) * devicePixelRatio / V.s;
+      const sn = Core.snapEdge(W.gray0, raw, Math.max(6, Math.min(60, Math.round(tolPx))));
       let edge;
       if (sn && sn.inliers >= 6 && sn.contrast > 8) {
         edge = { x1: sn.x1, y1: sn.y1, x2: sn.x2, y2: sn.y2, group: tool, contrast: sn.contrast, straightness: sn.straightness, weak: sn.straightness > 0.35 || sn.contrast < 15 };
@@ -483,15 +542,16 @@
     body.innerHTML = `<div class="editor">
       <div>
         <div class="toolbar">
-          <button class="tool" data-tool="target"><span class="sw" style="background:${COL.target}"></span>Target edge <span class="muted small">(T)</span></button>
-          <button class="tool" data-tool="reference"><span class="sw" style="background:${COL.reference}"></span>Reference edge <span class="muted small">(R)</span></button>
-          <button class="tool" data-tool="select">Select / delete <span class="muted small">(S)</span></button>
-          <button class="tool" data-tool="pan">Pan <span class="muted small">(space)</span></button>
+          <button class="tool" data-tool="target"><span class="sw" style="background:${COL.target}"></span><span>Target<span class="long"> edge</span></span> <span class="muted small kbd">(T)</span></button>
+          <button class="tool" data-tool="reference"><span class="sw" style="background:${COL.reference}"></span><span>Ref<span class="long">erence edge</span></span> <span class="muted small kbd">(R)</span></button>
+          <button class="tool" data-tool="select"><span>Select<span class="long"> / delete</span></span> <span class="muted small kbd">(S)</span></button>
+          <button class="tool" data-tool="pan">Pan <span class="muted small kbd">(space)</span></button>
           <span class="spacer"></span>
           <button class="tool" id="zin">＋</button><button class="tool" id="zout">－</button><button class="tool" id="zfit">Fit</button>
         </div>
         <div class="canvas-wrap" id="cwrap"></div>
-        <p class="muted small" style="margin-top:8px">Drag along an edge; Sway snaps your line to the true edge with sub-pixel accuracy. Hold <b>Shift</b> for a perfectly horizontal or vertical line. Scroll to zoom.</p>
+        <p class="muted small fine-pointer" style="margin-top:8px">Drag along an edge; Sway snaps your line to the true edge with sub-pixel accuracy. Hold <b>Shift</b> for a perfectly horizontal or vertical line. Scroll to zoom.</p>
+        <p class="muted small coarse-pointer" style="margin-top:8px">Drag your finger along an edge; Sway snaps it to the true edge. Pinch with two fingers to zoom in for longer, more precise edges.</p>
       </div>
       <div class="side">
         <div class="card" style="padding:18px">
@@ -511,10 +571,10 @@
           <div class="row"><b>Edges</b><span class="spacer"></span><span class="muted small" id="profCount"></span></div>
           <div id="elist"></div>
         </div>
-        <div class="row" style="margin-top:14px"><button class="btn" id="back2">← Back</button><span class="spacer"></span><button class="btn btn-primary" id="next2" disabled>Next: scale & alerts →</button></div>
-      </div></div>`;
-    const ed = makeEditor($('#cwrap'), { tool: 'target', showProfiles: true, onChange: update, onSelect: function () { renderList(); } });
-    const hints = { target: 'Drag along the roofline or an upper side of the building being monitored.', reference: 'Drag along an edge of something that does not move.', select: 'Click an edge, then press Delete to remove it.', pan: 'Drag to move around; scroll to zoom.' };
+      </div>
+      <div class="row wz-nav"><button class="btn" id="back2">← Back</button><span class="small muted" id="navStat2"></span><span class="spacer"></span><button class="btn btn-primary" id="next2" disabled><span>Next<span class="long">: scale & alerts</span> →</span></button></div></div>`;
+    const ed = makeEditor($('#cwrap'), { tool: 'target', showProfiles: true, deletable: true, onChange: update, onSelect: function () { renderList(); } });
+    const hints = { target: 'Drag along the roofline or an upper side of the building being monitored.', reference: 'Drag along an edge of something that does not move.', select: COARSE ? 'Tap an edge to select it, then tap Delete edge.' : 'Click an edge, then press Delete to remove it.', pan: COARSE ? 'Drag to move around; pinch to zoom.' : 'Drag to move around; scroll to zoom.' };
     function setTool(t) { $$('.tool[data-tool]').forEach(function (b) { b.classList.toggle('active', b.dataset.tool === t); }); ed.setTool(t, hints[t]); }
     $$('.tool[data-tool]').forEach(function (b) { b.onclick = function () { setTool(b.dataset.tool); }; });
     setTool(W.edges.some(function (e) { return e.group === 'target'; }) ? 'reference' : 'target');
@@ -538,7 +598,7 @@
           <button class="btn btn-sm btn-ghost btn-danger" data-del="${i}" title="Delete">✕</button></div>`;
       }).join('');
       $$('[data-del]', el).forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); W.edges.splice(+b.dataset.del, 1); update(); ed.redraw(); }; });
-      $$('.edge-item', el).forEach(function (r) { r.onmouseenter = function () { ed.select(+r.dataset.i); }; r.onmouseleave = function () { ed.select(-1); }; });
+      $$('.edge-item', el).forEach(function (r) { r.onmouseenter = function () { ed.select(+r.dataset.i); }; r.onmouseleave = function () { ed.select(-1); }; r.onclick = function () { ed.select(+r.dataset.i); }; });
     }
     function update() {
       rebuildModel();
@@ -555,6 +615,8 @@
       const qOK = !!(e && e.ok && tOK && rOK);
       $('#ckQ').classList.toggle('ok', qOK);
       $('#next2').disabled = !qOK;
+      const nTg = W.edges.filter(function (x) { return x.group === 'target'; }).length, nRf = W.edges.length - nTg;
+      $('#navStat2').textContent = qOK ? '±' + fmtSig(Math.max(e.sigma.Dx, e.sigma.Dy)) + ' px' : !tOK ? 'Target: ' + nTg + ' edge' + (nTg === 1 ? '' : 's') + ', need both directions' : !rOK ? 'Reference: ' + nRf + ' edge' + (nRf === 1 ? '' : 's') + ', need both directions' : 'Check the warnings';
       $('#profCount').textContent = m ? m.profiles.length + ' profiles' : '';
       const num = $('#precNum'), bar = $('#precBar'), txt = $('#precTxt');
       if (e && e.sigma && isFinite(e.sigma.Dx)) {
@@ -575,7 +637,7 @@
     body.innerHTML = `<div class="editor">
       <div>
         <div class="toolbar">
-          <button class="tool" data-tool="base">✚ Building base point</button>
+          <button class="tool" data-tool="base"><span>✚ <span class="long">Building </span>base<span class="long"> point</span></span></button>
           <button class="tool" data-tool="scale">↔ Known length</button>
           <button class="tool" data-tool="pan">Pan</button>
           <span class="spacer"></span><button class="tool" id="zfit">Fit</button>
@@ -586,7 +648,7 @@
         <div class="card" style="padding:18px">
           <h3>3. Scale & alerts <span class="chip">optional</span></h3>
           <p class="muted small">Sway measures in pixels without calibration. Add these to get <b>millimetres</b> and <b>tilt</b>:</p>
-          <div class="check ${W.basePt ? 'ok' : ''}"><span class="ic">✚</span><div><b>Building base</b>: click where the monitored building meets the ground. Tilt (mm per m) then needs no other calibration.</div></div>
+          <div class="check ${W.basePt ? 'ok' : ''}"><span class="ic">✚</span><div><b>Building base</b>: tap or click where the monitored building meets the ground. Tilt (mm per m) then needs no other calibration.</div></div>
           <div class="check ${W.scale ? 'ok' : ''}"><span class="ic">↔</span><div><b>Known length</b>: drag across something of known size <i>on the same facade</i>, such as the building width or a floor height.</div></div>
           <label class="f">Known length (metres)</label><input type="number" id="meters" min="0" step="0.01" placeholder="e.g. 24.5" value="${W.scaleMeters || ''}">
           <div class="muted small" id="scaleTxt" style="margin-top:6px"></div>
@@ -598,10 +660,10 @@
           <p class="muted small" style="margin-top:6px">A common serviceability limit for tilt is 1/500 to 1/250. Check your local code.</p>
           <label class="row small" style="margin-top:10px;gap:8px"><input type="checkbox" id="burst" ${W.combineBursts ? 'checked' : ''}> Average photos taken within 2 minutes (bursts)</label>
         </div>
-        <div class="row" style="margin-top:14px"><button class="btn" id="back3">← Back</button><span class="spacer"></span><button class="btn btn-primary" id="next3">Next: analyze →</button></div>
-      </div></div>`;
+      </div>
+      <div class="row wz-nav"><button class="btn" id="back3">← Back</button><span class="spacer"></span><button class="btn btn-primary" id="next3"><span>Next<span class="long">: analyze</span> →</span></button></div></div>`;
     const ed = makeEditor($('#cwrap'), { tool: 'base', showProfiles: false, onChange: function () { stepScaleRefresh(); } });
-    const hints = { base: 'Click the point where the building meets the ground.', scale: 'Drag across a feature of known length on the facade.', pan: 'Drag to move around; scroll to zoom.' };
+    const hints = { base: (COARSE ? 'Tap' : 'Click') + ' the point where the building meets the ground.', scale: 'Drag across a feature of known length on the facade.', pan: COARSE ? 'Drag to move around; pinch to zoom.' : 'Drag to move around; scroll to zoom.' };
     function setTool(t) { $$('.tool[data-tool]').forEach(function (b) { b.classList.toggle('active', b.dataset.tool === t); }); ed.setTool(t, hints[t]); }
     $$('.tool[data-tool]').forEach(function (b) { b.onclick = function () { setTool(b.dataset.tool); }; });
     setTool(W.basePt ? 'scale' : 'base');
@@ -631,7 +693,7 @@
   // ---------------------------------------------------------- step 4: analyze
   function stepAnalyze(body) {
     const n = W.sources.length;
-    body.innerHTML = `<div class="grid g2" style="grid-template-columns: 1.6fr 1fr">
+    body.innerHTML = `<div class="grid g-side">
       <div class="card"><div class="row"><h3 style="margin:0">4. Analyze ${n} photos</h3><span class="spacer"></span><span class="muted small" id="eta"></span></div>
         <div class="progress" style="margin:14px 0"><div id="pbar"></div></div>
         <div class="chart" id="liveChart"></div>
@@ -656,6 +718,8 @@
 
   async function runAnalysis() {
     const go = $('#go'); go.disabled = true; go.textContent = 'Analyzing…';
+    let wake = null; // keep a phone screen on, so the page isn't suspended mid-run
+    try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (err) { wake = null; }
     $('#back4').disabled = true;
     const model = W.model, srcs = W.sources, n = srcs.length;
     const mpp = mmPerPx(), unit = mpp ? 'mm' : 'px', k = mpp || 1;
@@ -714,6 +778,7 @@
     putProject(p);
     sessions[id] = { sources: srcs, edges: W.edges };
     W = null;
+    if (wake) wake.release().catch(function () {});
     toast('Analysis finished in ' + sec + ' s');
     location.hash = '#/p/' + id;
   }
